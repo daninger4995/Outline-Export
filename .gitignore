@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Environment variables (contains secrets — never commit this)
+.env
+
+# Generated export files
+downloads/*
+!downloads/.gitkeep
+
+# Puppeteer cache
+.cache/
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+
+# Runtime
+*.pid
+*.seed
+*.pid.lock
