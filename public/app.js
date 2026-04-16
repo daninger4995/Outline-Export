@@ -33,29 +33,48 @@
 
   function showResult(data) {
     docTitle.textContent = data.title || 'Document';
-    dlDocx.href = data.docx;
-    dlPdf.href  = data.pdf;
-    dlMd.href   = data.md;
 
     // Set meaningful download filenames
     const base = (data.title || 'document').replace(/[^a-z0-9_\- ]/gi, '_').trim();
+
+    dlDocx.href     = data.docx || '#';
     dlDocx.download = `${base}.docx`;
-    dlPdf.download  = `${base}.pdf`;
-    dlMd.download   = `${base}.md`;
+
+    dlMd.href     = data.md || '#';
+    dlMd.download = `${base}.md`;
+
+    // PDF may be unavailable if Chrome/Puppeteer isn't installed on the server
+    if (data.pdf) {
+      dlPdf.href     = data.pdf;
+      dlPdf.download = `${base}.pdf`;
+      dlPdf.classList.remove('dl-unavailable');
+      dlPdf.removeAttribute('title');
+    } else {
+      dlPdf.href  = '#';
+      dlPdf.classList.add('dl-unavailable');
+      dlPdf.setAttribute('title', data.pdfError
+        ? `PDF unavailable: ${data.pdfError}`
+        : 'PDF unavailable — Chrome not installed on server');
+    }
 
     resultBox.hidden = false;
     resultBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    // Show a non-blocking warning if PDF failed
+    if (data.pdfError) {
+      const note = document.getElementById('pdfWarning');
+      if (note) {
+        note.textContent = `⚠ PDF skipped — ${data.pdfError.includes('Chrome') ? 'Chrome is not installed on the server. Run: npx puppeteer browsers install chrome' : data.pdfError}`;
+        note.hidden = false;
+      }
+    }
   }
 
   // ── Basic client-side URL validation ──────────────────────────────────────
 
   function isValidUrl(value) {
-    try {
-      const u = new URL(value);
-      return u.protocol === 'http:' || u.protocol === 'https:';
-    } catch {
-      return false;
-    }
+    // Accept anything that starts with http:// or https:// and has some content after
+    return /^https?:\/\/.+/i.test(value);
   }
 
   // ── Form submit ────────────────────────────────────────────────────────────
@@ -65,13 +84,19 @@
     hideError();
     resultBox.hidden = true;
 
-    const url = urlInput.value.trim();
+    let url = urlInput.value.trim();
 
     if (!url) {
       urlInput.classList.add('invalid');
       showError('Please enter an Outline document URL.');
       urlInput.focus();
       return;
+    }
+
+    // Auto-prepend https:// if the user forgot
+    if (!/^https?:\/\//i.test(url)) {
+      url = 'https://' + url;
+      urlInput.value = url;
     }
 
     if (!isValidUrl(url)) {

@@ -8,13 +8,15 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const MarkdownIt = require('markdown-it');
-const htmlDocx = require('html-docx-js');
+const HTMLtoDOCX = require('html-to-docx');
 const puppeteer = require('puppeteer');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-const OUTLINE_API_URL = (process.env.OUTLINE_API_URL || '').replace(/\/$/, '');
+// Normalise OUTLINE_API_URL: strip trailing slash, ensure it ends with /api
+const _rawApiUrl = (process.env.OUTLINE_API_URL || '').replace(/\/$/, '');
+const OUTLINE_API_URL = _rawApiUrl.endsWith('/api') ? _rawApiUrl : `${_rawApiUrl}/api`;
 const OUTLINE_API_TOKEN = process.env.OUTLINE_API_TOKEN || '';
 
 // Downloads directory — use a /downloads folder next to server.js
@@ -237,24 +239,43 @@ function escapeHtml(str) {
 // ── Helper: extract document identifier from Outline URL ─────────────────────
 
 /**
- * Outline URLs typically look like:
+ * Outline URLs look like:
  *   https://app.outline.so/doc/my-doc-title-Abc123XYZ
  *   https://your-instance.com/doc/slug-abc123
  *
- * We extract the last path segment (which may be a slug like "my-doc-Abc123"
- * or a bare UUID). Outline's API accepts both as the "id" param for
- * documents.info.
+ * Returns { fullSlug, urlId } where:
+ *   fullSlug — the entire path segment (e.g. "my-doc-title-Abc123XYZ")
+ *   urlId    — the last hyphen-separated part (e.g. "Abc123XYZ"), or the
+ *              full slug itself if it's a UUID or has no hyphens
+ *
+ * The API is tried with both values so we handle all Outline URL formats.
  */
-function extractDocIdentifier(url) {
+function extractDocIdentifiers(url) {
   try {
     const parsed = new URL(url);
     const segments = parsed.pathname.split('/').filter(Boolean);
-    // Find the segment after "doc" if present, otherwise take the last segment
+
+    // Find the slug segment (segment after "doc", or the last segment)
     const docIndex = segments.indexOf('doc');
+    let fullSlug;
     if (docIndex !== -1 && segments[docIndex + 1]) {
-      return segments[docIndex + 1];
+      fullSlug = segments[docIndex + 1];
+    } else {
+      fullSlug = segments[segments.length - 1] || null;
     }
-    return segments[segments.length - 1] || null;
+
+    if (!fullSlug) return null;
+
+    // If it's already a UUID, both values are the same
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(fullSlug)) {
+      return { fullSlug, urlId: fullSlug };
+    }
+
+    // Extract the urlId: last hyphen-separated segment
+    const parts = fullSlug.split('-');
+    const urlId = parts[parts.length - 1];
+
+    return { fullSlug, urlId };
   } catch {
     return null;
   }
@@ -262,7 +283,35 @@ function extractDocIdentifier(url) {
 
 // ── Helper: fetch document from Outline API ───────────────────────────────────
 
-async function fetchOutlineDocument(identifier) {
+/**
+ * Calls documents.info with a given id value.
+ * Returns the document data object, or null if not found.
+ * Throws on auth errors or network failures.
+ */
+async function callDocumentsInfo(id, headers) {
+  try {
+    const res = await axios.post(
+      `${OUTLINE_API_URL}/documents.info`,
+      { id },
+      { headers }
+    );
+    // Outline returns { ok: true, data: {...} } on success
+    // and { ok: false, error: "not_found" } (still HTTP 200) on miss
+    if (res.data?.ok === false || !res.data?.data) {
+      return null;
+    }
+    return res.data.data;
+  } catch (err) {
+    const status = err.response?.status;
+    if (status === 401 || status === 403) {
+      throw Object.assign(new Error('Outline API authentication failed. Check your API token.'), { status: 401 });
+    }
+    // Any other HTTP error → treat as not found so we can try fallbacks
+    return null;
+  }
+}
+
+async function fetchOutlineDocument(fullSlug, urlId) {
   if (!OUTLINE_API_URL || !OUTLINE_API_TOKEN) {
     throw Object.assign(new Error('Server is not configured with Outline API credentials.'), { status: 500 });
   }
@@ -272,28 +321,23 @@ async function fetchOutlineDocument(identifier) {
     'Content-Type': 'application/json',
   };
 
-  // Try documents.info first — works with id or urlId/slug
-  let docData;
-  try {
-    const infoRes = await axios.post(
-      `${OUTLINE_API_URL}/documents.info`,
-      { id: identifier },
-      { headers }
-    );
-    docData = infoRes.data?.data;
-  } catch (err) {
-    const status = err.response?.status;
-    if (status === 401 || status === 403) {
-      throw Object.assign(new Error('Outline API authentication failed. Check your API token.'), { status: 401 });
-    }
-    if (status === 404) {
-      throw Object.assign(new Error('Document not found. Verify the URL and that the token has access.'), { status: 404 });
-    }
-    throw Object.assign(new Error(`Outline API error: ${err.message}`), { status: 502 });
+  // Build a deduplicated list of identifiers to try, in priority order:
+  //   1. the extracted urlId (last hyphen segment)
+  //   2. the full slug (entire path segment)
+  // This covers both new and old Outline URL formats.
+  const candidates = [...new Set([urlId, fullSlug].filter(Boolean))];
+
+  let docData = null;
+  for (const candidate of candidates) {
+    docData = await callDocumentsInfo(candidate, headers);
+    if (docData) break;
   }
 
   if (!docData) {
-    throw Object.assign(new Error('Document not found.'), { status: 404 });
+    throw Object.assign(
+      new Error('Document not found. Check the URL and ensure your API token has access to this document.'),
+      { status: 404 }
+    );
   }
 
   // Prefer the markdown text field; fall back to documents.export
@@ -306,6 +350,7 @@ async function fetchOutlineDocument(identifier) {
         { id: docData.id },
         { headers }
       );
+      // export endpoint returns { ok: true, data: "markdown string" }
       markdown = exportRes.data?.data || '';
     } catch {
       // ignore — we'll handle empty content below
@@ -369,15 +414,15 @@ app.post('/export', async (req, res) => {
     return res.status(400).json({ error: 'Invalid URL. Please provide a full Outline document URL.' });
   }
 
-  const identifier = extractDocIdentifier(parsedUrl.href);
-  if (!identifier) {
+  const identifiers = extractDocIdentifiers(parsedUrl.href);
+  if (!identifiers) {
     return res.status(400).json({ error: 'Could not extract document identifier from the URL.' });
   }
 
-  // Fetch document
+  // Fetch document — try urlId first, then full slug as fallback
   let doc;
   try {
-    doc = await fetchOutlineDocument(identifier);
+    doc = await fetchOutlineDocument(identifiers.fullSlug, identifiers.urlId);
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
@@ -413,28 +458,44 @@ app.post('/export', async (req, res) => {
   // ── 3. HTML → DOCX ──────────────────────────────────────────────────────────
   try {
     const docxHtml = cleanHtmlForDocx(bodyHtml);
-    const docxBuffer = htmlDocx.asBlob(docxHtml, {
+    const docxBuffer = await HTMLtoDOCX(docxHtml, null, {
       orientation: 'portrait',
-      margins: { top: 720, right: 720, bottom: 720, left: 1080 }, // twips (720 = 0.5in, 1080 = 0.75in)
+      margins: {
+        top:    720,  // twips — 0.5 in
+        right:  720,
+        bottom: 720,
+        left:   1080, // 0.75 in
+      },
+      font: 'Calibri',
+      fontSize: 22, // half-points (22 = 11pt)
+      table: { row: { cantSplit: true } },
     });
-    // html-docx-js returns a Blob in browser context; in Node it may return a Buffer-like object
-    if (Buffer.isBuffer(docxBuffer)) {
-      fs.writeFileSync(docxPath, docxBuffer);
-    } else if (docxBuffer && typeof docxBuffer.arrayBuffer === 'function') {
-      const ab = await docxBuffer.arrayBuffer();
-      fs.writeFileSync(docxPath, Buffer.from(ab));
-    } else {
-      fs.writeFileSync(docxPath, Buffer.from(docxBuffer));
-    }
+    fs.writeFileSync(docxPath, docxBuffer);
   } catch (err) {
     return res.status(500).json({ error: `DOCX conversion failed: ${err.message}` });
   }
 
   // ── 4. HTML → PDF via Puppeteer ─────────────────────────────────────────────
+  // PDF generation is non-blocking — if Chrome/Puppeteer isn't available,
+  // DOCX and MD are still returned. pdfError is surfaced to the client.
+  let pdfError = null;
   let browser;
   try {
+    // Resolve the exact Chrome executable path that Puppeteer downloaded.
+    // This avoids "Could not find Chrome" errors when the cache path differs
+    // from what Puppeteer expects at runtime.
+    let executablePath;
+    try {
+      executablePath = puppeteer.executablePath();
+    } catch {
+      // executablePath() throws if Chrome hasn't been installed yet —
+      // in that case fall back to letting Puppeteer auto-detect.
+      executablePath = undefined;
+    }
+
     browser = await puppeteer.launch({
       headless: true,
+      executablePath,
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
     });
     const page = await browser.newPage();
@@ -452,18 +513,76 @@ app.post('/export', async (req, res) => {
       </div>`,
     });
   } catch (err) {
-    return res.status(500).json({ error: `PDF generation failed: ${err.message}` });
+    pdfError = err.message;
+    console.error('[PDF] Generation failed:', err.message);
+    // Remove partial PDF file if it was created
+    try { fs.unlinkSync(pdfPath); } catch { /* ignore */ }
   } finally {
-    if (browser) await browser.close();
+    if (browser) { try { await browser.close(); } catch { /* ignore */ } }
   }
 
   // ── Respond with download links ─────────────────────────────────────────────
   return res.json({
     title: doc.title,
     docx: `/downloads/${path.basename(docxPath)}`,
-    pdf:  `/downloads/${path.basename(pdfPath)}`,
+    pdf:  pdfError ? null : `/downloads/${path.basename(pdfPath)}`,
     md:   `/downloads/${path.basename(mdPath)}`,
+    pdfError: pdfError || undefined,
   });
+});
+
+// ── GET /debug-api — diagnose Outline API connectivity ───────────────────────
+// Usage: GET /debug-api?url=https://your-instance.com/doc/your-slug
+// Returns the raw API response so you can see what Outline is sending back.
+
+app.get('/debug-api', async (req, res) => {
+  const url = req.query.url;
+  if (!url) {
+    return res.json({ error: 'Pass ?url= with your document URL' });
+  }
+
+  const identifiers = extractDocIdentifiers(url);
+  const result = {
+    input: url,
+    identifiers,
+    OUTLINE_API_URL,
+    hasToken: !!OUTLINE_API_TOKEN,
+    attempts: [],
+  };
+
+  if (!OUTLINE_API_URL || !OUTLINE_API_TOKEN) {
+    result.error = 'Missing OUTLINE_API_URL or OUTLINE_API_TOKEN in .env';
+    return res.json(result);
+  }
+
+  const headers = {
+    Authorization: `Bearer ${OUTLINE_API_TOKEN}`,
+    'Content-Type': 'application/json',
+  };
+
+  const candidates = identifiers
+    ? [...new Set([identifiers.urlId, identifiers.fullSlug].filter(Boolean))]
+    : [];
+
+  for (const candidate of candidates) {
+    try {
+      const apiRes = await axios.post(
+        `${OUTLINE_API_URL}/documents.info`,
+        { id: candidate },
+        { headers }
+      );
+      result.attempts.push({ id: candidate, status: apiRes.status, data: apiRes.data });
+    } catch (err) {
+      result.attempts.push({
+        id: candidate,
+        status: err.response?.status,
+        data: err.response?.data,
+        error: err.message,
+      });
+    }
+  }
+
+  return res.json(result);
 });
 
 // ── 404 handler for API routes ────────────────────────────────────────────────
