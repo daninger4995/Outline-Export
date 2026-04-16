@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Outline Exporter</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="logo">
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#1a73e8"/>
+          <path d="M8 10h16M8 16h12M8 22h8" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+        </svg>
+        <span>Outline Exporter</span>
+      </div>
+      <p class="tagline">Convert Outline documents to Word, PDF, and Markdown</p>
+    </header>
+
+    <main>
+      <form id="exportForm" novalidate>
+        <div class="input-group">
+          <label for="urlInput">Document URL</label>
+          <input
+            type="url"
+            id="urlInput"
+            name="url"
+            placeholder="https://your-outline-instance.com/doc/your-document-slug"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          />
+          <p class="input-hint">Paste the full URL of any Outline document you have access to.</p>
+        </div>
+
+        <button type="submit" id="exportBtn" class="btn btn-primary">
+          <span class="btn-text">Export Document</span>
+          <span class="btn-spinner" aria-hidden="true"></span>
+        </button>
+      </form>
+
+      <!-- Error state -->
+      <div id="errorBox" class="alert alert-error" role="alert" hidden>
+        <svg class="alert-icon" width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/>
+        </svg>
+        <span id="errorMessage"></span>
+      </div>
+
+      <!-- Success / Download state -->
+      <div id="resultBox" class="result-box" hidden>
+        <div class="result-header">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/>
+          </svg>
+          <span>Export complete — <strong id="docTitle"></strong></span>
+        </div>
+
+        <div class="downloads">
+          <a id="dlDocx" href="#" class="download-btn" download>
+            <svg class="dl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/>
+              <line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/>
+            </svg>
+            <div class="dl-info">
+              <span class="dl-type">Word Document</span>
+              <span class="dl-ext">.docx</span>
+            </div>
+          </a>
+
+          <a id="dlPdf" href="#" class="download-btn" download>
+            <svg class="dl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/>
+              <line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/>
+            </svg>
+            <div class="dl-info">
+              <span class="dl-type">PDF Document</span>
+              <span class="dl-ext">.pdf</span>
+            </div>
+          </a>
+
+          <a id="dlMd" href="#" class="download-btn" download>
+            <svg class="dl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/>
+              <line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/>
+            </svg>
+            <div class="dl-info">
+              <span class="dl-type">Markdown Source</span>
+              <span class="dl-ext">.md</span>
+            </div>
+          </a>
+        </div>
+
+        <p class="result-note">Files are available for download for 1 hour.</p>
+      </div>
+    </main>
+
+    <footer>
+      <p>Outline Exporter &mdash; files are auto-deleted after 1 hour</p>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
